@@ -221,6 +221,7 @@
             mediaCache = new Map(),
             mediaSources = new Map(),
             jceCooldown = new Map(),
+            deviceSkip = new Set(),
             deviceIDs = Object.assign({}, device.liveIDs),
             mediaTokens = new Map(),
             MEDIA_TOKEN_TTL = 90000,
@@ -292,6 +293,7 @@
             mediaCache.clear();
             mediaSources.clear();
             jceCooldown.clear();
+            deviceSkip.clear();
         }
         function prewarmService() {
             return Promise.all([device.prewarm(), ensureDirectory()]);
@@ -311,7 +313,7 @@
                 quality: c.quality,
                 catchup: channels.catchup.has(c.id),
                 catchupWindow: channels.catchup.has(c.id) ? { maxLookbackSeconds: 604800 } : undefined,
-                device: !!deviceIDs[c.id],
+                device: !!deviceIDs[c.id] && !deviceSkip.has(c.id),
             }));
         }
 
@@ -424,16 +426,17 @@
                     for (const channel of channels.list) {
                         let hit = byStream.get(channel.channelID) || byPid.get(channel.livePID);
                         if (!hit) {
-                            // CCTV6 等频道表编号与 JCE 不一致，用台名/tvgID 兜底。
+                            // 台名兜底只用于频道表编号与 JCE 不一致的频道（如 CCTV6），不作为 device 路由依据。
                             const key = norm(channel.tvgID || channel.name);
                             for (const [name, item] of byName) {
                                 if (name && (name === key || name.startsWith(key) || key.startsWith(name))) {
                                     hit = item;
+                                    deviceSkip.add(channel.id);
                                     break;
                                 }
                             }
                         }
-                        if (hit && hit.liveId && hit.cast !== false && deviceIDs[channel.id] !== hit.liveId) {
+                        if (hit && hit.liveId && hit.cast !== false && !deviceSkip.has(channel.id) && deviceIDs[channel.id] !== hit.liveId) {
                             deviceIDs[channel.id] = hit.liveId;
                             added++;
                         }
@@ -450,7 +453,7 @@
             return directoryTask;
         }
         function deviceLiveId(channel) {
-            return deviceIDs[channel.id] || "";
+            return deviceSkip.has(channel.id) ? "" : deviceIDs[channel.id] || "";
         }
         // BK 直播的 CDN 票据分两类：取清单的票据用过一次即失效，分片必须用另一张全新票据。
         // 这里维护每频道的“分片票据”，宿主拿它当 segmentBase 改写相对分片地址。
